@@ -20,6 +20,8 @@ WEBHOOK_EVENT_NAMES: tuple[str, ...] = (
     "payment.reversed",
     "payment.chargeback",
     "payment.chargeback_closed",
+    "payment.refund_requested",
+    "payment.refund_updated",
     "merchant.verified",
     "merchant.rejected",
     "merchant.deactivated",
@@ -65,6 +67,10 @@ WEBHOOK_EVENT_NAMES: tuple[str, ...] = (
     "test_clock.advancing",
     "test_clock.ready",
     "notification.test",
+    "seller.updated",
+    "seller.needs_info",
+    "seller.approved",
+    "seller.suspended",
 )
 
 SIGNATURE_HEADER = "VexPay-Signature"

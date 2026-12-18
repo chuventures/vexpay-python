@@ -367,7 +367,7 @@ def test_cop_channels_then_nequi_push(server: MockServer) -> None:
 
 CUSTOMER = {
     "id": "cus_1", "object": "customer", "name": "Ana Pérez", "email": "ana@example.com", "emailStatus": "deliverable",
-    "phone": "04141234567", "idNumber": "V12345678", "bankCode": "0102", "metadata": {"plan": "pro"},
+    "phone": "04141234567", "idNumber": "V12345678", "bankCode": "0102", "reference": None, "metadata": {"plan": "pro"},
     "testClock": None, "createdAt": "2026-10-20T00:00:00.000Z", "livemode": False,
 }
 PRICE = {
@@ -385,7 +385,7 @@ SUBSCRIPTION = {
 }
 INVOICE = {
     "id": "in_1", "object": "invoice", "number": "K7Q2M9XA-0001", "status": "open", "customer": "cus_1",
-    "subscription": "sub_1", "collectionMethod": "send_invoice", "amountDueUsd": "10.00", "amountPaidUsd": "0.00",
+    "subscription": "sub_1", "collection": None, "description": None, "collectionMethod": "send_invoice", "amountDueUsd": "10.00", "amountPaidUsd": "0.00",
     "currency": "USD", "periodStart": "2026-10-20T00:00:00.000Z", "periodEnd": "2026-11-20T00:00:00.000Z",
     "dueDate": "2026-10-20T00:00:00.000Z", "attemptsTotal": 3, "attemptCount": 0, "nextPaymentAttempt": None,
     "paidAt": None, "paidOutOfBand": False, "paymentId": None, "billingFee": None,

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "vexpay"
-version = "0.26.0"
+version = "0.27.0"
 description = "Official Python SDK for the VEX Pay API — Venezuelan payments (Pago Móvil C2P, cards, débito inmediato), payouts, checkout sessions, and signed webhooks."
 readme = "README.md"
 license = "MIT"
@@ -31,7 +31,7 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://vexpay.app"
+Homepage = "https://vexpay.app/desarrolladores"
 Documentation = "https://docs.vexpay.app/python-sdk"
 Source = "https://github.com/chuventures/vexpay-python"
 Issues = "https://github.com/chuventures/vexpay-python/issues"

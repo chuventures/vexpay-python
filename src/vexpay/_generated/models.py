@@ -55,6 +55,8 @@ class CreateWebhookDto(BaseModel):
             "payment.reversed",
             "payment.chargeback",
             "payment.chargeback_closed",
+            "payment.refund_requested",
+            "payment.refund_updated",
             "merchant.verified",
             "merchant.rejected",
             "merchant.deactivated",
@@ -100,6 +102,10 @@ class CreateWebhookDto(BaseModel):
             "test_clock.advancing",
             "test_clock.ready",
             "notification.test",
+            "seller.updated",
+            "seller.needs_info",
+            "seller.approved",
+            "seller.suspended",
         ]
     ] = Field(..., examples=[["payment.completed", "payment.failed"]])
 
@@ -117,6 +123,8 @@ class WebhookEndpointDto(BaseModel):
             "payment.reversed",
             "payment.chargeback",
             "payment.chargeback_closed",
+            "payment.refund_requested",
+            "payment.refund_updated",
             "merchant.verified",
             "merchant.rejected",
             "merchant.deactivated",
@@ -162,6 +170,10 @@ class WebhookEndpointDto(BaseModel):
             "test_clock.advancing",
             "test_clock.ready",
             "notification.test",
+            "seller.updated",
+            "seller.needs_info",
+            "seller.approved",
+            "seller.suspended",
         ]
     ]
     isActive: bool
@@ -190,6 +202,8 @@ class UpdateWebhookDto(BaseModel):
                 "payment.reversed",
                 "payment.chargeback",
                 "payment.chargeback_closed",
+                "payment.refund_requested",
+                "payment.refund_updated",
                 "merchant.verified",
                 "merchant.rejected",
                 "merchant.deactivated",
@@ -235,6 +249,10 @@ class UpdateWebhookDto(BaseModel):
                 "test_clock.advancing",
                 "test_clock.ready",
                 "notification.test",
+                "seller.updated",
+                "seller.needs_info",
+                "seller.approved",
+                "seller.suspended",
             ]
         ]
     ] = Field(
@@ -1436,8 +1454,15 @@ class CryptoPayoutDto(BaseModel):
     completedAt: Optional[AwareDatetime] = None
 
 
+class CopPseBankDto(BaseModel):
+    code: str = Field(..., examples=["1007"])
+    label: str = Field(..., examples=["Bancolombia"])
+
+
 class CopChannelDto(BaseModel):
-    channel: Literal["breb", "nequi", "daviplata"] = Field(..., examples=["nequi"])
+    channel: Literal["breb", "nequi", "daviplata", "pse"] = Field(
+        ..., examples=["nequi"]
+    )
     label: str = Field(..., examples=["Nequi"])
     """
     Buyer-facing name (Spanish).
@@ -1447,6 +1472,16 @@ class CopChannelDto(BaseModel):
     A `buyer` object is required.
     """
     minAmountCop: float = Field(..., examples=[20000])
+    banks: Optional[list[CopPseBankDto]] = None
+    """
+    `pse` only: the banks the buyer can pick (send the `code` as `pse.bankCode`).
+    """
+    documentTypes: Optional[list[Literal["CC", "NIT"]]] = Field(
+        None, examples=[["CC", "NIT"]]
+    )
+    """
+    `pse` only: the document types accepted.
+    """
 
 
 class CopChannelsDto(BaseModel):
@@ -1462,17 +1497,24 @@ class CopBuyerDto(BaseModel):
     """
     phone: Optional[str] = Field(None, examples=["3001234567"])
     """
-    Colombian mobile number (10 digits starting with 3, with or without +57). Required for Nequi (it receives the push) and Daviplata.
+    Colombian mobile number (10 digits starting with 3, with or without +57). Required for Nequi (it receives the push), Daviplata and PSE.
     """
     documentType: Optional[Literal["CC", "CE", "TI", "NIT", "PP"]] = Field(
         None, examples=["CC"]
     )
     """
-    Required for Nequi and Daviplata. Daviplata accepts CC, CE and TI only.
+    Required for Nequi, Daviplata and PSE. Daviplata accepts CC, CE and TI only; PSE accepts CC and NIT only.
     """
     documentNumber: Optional[str] = Field(None, examples=["1234567890"])
     """
     National document number. Required for every channel except `breb`.
+    """
+
+
+class CopPseDto(BaseModel):
+    bankCode: str = Field(..., examples=["1007"])
+    """
+    One of the `banks[].code` listed for `pse` by `GET /v1/cop/channels`.
     """
 
 
@@ -1481,9 +1523,11 @@ class CreateCopPaymentDto(BaseModel):
     """
     Amount in whole Colombian pesos. At least 20,000 (`amount_below_minimum` otherwise).
     """
-    channel: Literal["breb", "nequi", "daviplata"] = Field(..., examples=["breb"])
+    channel: Literal["breb", "nequi", "daviplata", "pse"] = Field(
+        ..., examples=["breb"]
+    )
     """
-    `breb`: QR code / transfer key the buyer pays from any Colombian bank app. `nequi`: push to the buyer's Nequi app. `daviplata`: SMS code the buyer reads to you.
+    `breb`: QR code / transfer key the buyer pays from any Colombian bank app. `nequi`: push to the buyer's Nequi app. `daviplata`: SMS code the buyer reads to you. `pse`: the buyer pays on their bank's page (`next.type: "redirect"`); offered only when `GET /v1/cop/channels` lists it.
     """
     description: Optional[str] = Field(None, examples=["Order 1042"], max_length=255)
     """
@@ -1501,12 +1545,26 @@ class CreateCopPaymentDto(BaseModel):
     """
     Required for every channel except `breb`.
     """
+    pse: Optional[CopPseDto] = None
+    """
+    Required for `pse`: the buyer's bank.
+    """
+    returnUrl: Optional[str] = Field(
+        None, examples=["https://shop.example.com/orders/1042"]
+    )
+    """
+    `pse` only: where the buyer lands after the bank. Coming back is not proof of payment: read the payment or wait for the webhook.
+    """
 
 
 class CopNextActionDto(BaseModel):
-    type: Literal["show_qr", "approve_in_app", "submit_otp"]
+    type: Literal["show_qr", "approve_in_app", "submit_otp", "redirect"]
     """
-    `show_qr`: Bre-B QR / transfer key. `approve_in_app`: the buyer approves the Nequi push. `submit_otp`: send the Daviplata SMS code.
+    `show_qr`: Bre-B QR / transfer key. `approve_in_app`: the buyer approves the Nequi push. `submit_otp`: send the Daviplata SMS code. `redirect`: send the buyer to `url`, their bank's PSE payment page.
+    """
+    url: Optional[str] = None
+    """
+    PSE: the bank's payment page. Returned only when the payment is created. Coming back from it is not proof of payment: read the payment or wait for the webhook.
     """
     qrPngBase64: Optional[str] = None
     """
@@ -1526,7 +1584,7 @@ class CopPaymentDto(BaseModel):
     id: str
     status: Literal["pending", "completed", "failed", "canceled", "refunded"]
     method: Literal["COP"]
-    channel: Literal["breb", "nequi", "daviplata"]
+    channel: Literal["breb", "nequi", "daviplata", "pse"]
     amountCop: float = Field(..., examples=[100000])
     feeCop: Optional[float] = Field(None, examples=[3500])
     """
@@ -1551,6 +1609,10 @@ class CopPaymentDto(BaseModel):
     next: Optional[CopNextActionDto] = None
     """
     What the buyer must do next. Returned when the payment is created.
+    """
+    refund: Optional[dict[str, Any]] = Field(None, examples=[{"status": "requested"}])
+    """
+    PSE refunds: `requested` while VEX Pay returns the money to the buyer (the payment reads `completed` until then, `refunded` after).
     """
 
 
@@ -1579,6 +1641,470 @@ class CopBalanceDto(BaseModel):
     Whole pesos reserved by payouts in progress.
     """
     asOf: AwareDatetime
+
+
+class PayoutMethodResponseDto(BaseModel):
+    payoutMethodId: str
+    bankCode: str = Field(..., examples=["0134"])
+    destination: str
+    """
+    Masked phone destination, e.g. …5555
+    """
+    status: Literal["pending_verification", "verifying", "verified", "rejected"]
+    isDefault: bool
+    failureCode: Optional[str] = None
+    lockedUntil: Optional[str] = None
+    verifiedAt: Optional[str] = None
+    createdAt: Optional[str] = None
+
+
+class MerchantResponseDto(BaseModel):
+    merchantId: str
+    accountId: str = Field(..., examples=["acct_3fd84b2d9ad14f74a2d90f2f56984db5"])
+    externalRef: str
+    name: Optional[str] = Field(None, examples=["Maria Perez"], max_length=20)
+    status: Literal["pending_verification", "verifying", "verified", "rejected"]
+    """
+    Mirrored from the default payout method
+    """
+    isActive: bool
+    """
+    When false, merchant cannot receive new payouts
+    """
+    autoPayoutEnabled: Optional[bool] = None
+    """
+    When true, available balance is auto-paid to the default verified method.
+    """
+    applicationFeePercent: Optional[float] = Field(None, examples=[12.5])
+    """
+    Merchant-specific marketplace commission percent. null = the tenant's default commission applies.
+    """
+    bankCode: Optional[str] = None
+    """
+    Default method bank code (compat)
+    """
+    destination: Optional[str] = None
+    """
+    Masked default method phone (compat)
+    """
+    payoutMethods: Optional[list[PayoutMethodResponseDto]] = None
+    message: Optional[str] = Field(
+        None,
+        examples=[
+            "No payout method exists. Add one with POST /v1/merchants/:id/payout-methods before verifying or paying out."
+        ],
+    )
+    """
+    Present when the merchant has no payout methods yet (e.g. created without bankCode/phone)
+    """
+    failureCode: Optional[str] = None
+    lockedUntil: Optional[str] = None
+    """
+    ISO timestamp; when set and in the future, verification is locked
+    """
+    deactivatedAt: Optional[str] = None
+    """
+    ISO timestamp when the merchant was deactivated
+    """
+    createdAt: Optional[str] = None
+    verifiedAt: Optional[str] = None
+    ownerType: Optional[Literal["tenant", "wallet"]] = None
+    """
+    How the merchant was created.
+    """
+    merchantType: Optional[Literal["INDIVIDUAL", "COMPANY"]] = None
+    displayName: Optional[str] = None
+    """
+    Name shown to buyers on the hosted checkout; null = `name`.
+    """
+    logoUrl: Optional[str] = None
+    """
+    URL of VEX Pay's stored copy of the merchant logo (square PNG); null = no logo.
+    """
+    brandColor: Optional[str] = Field(None, examples=["#0A7A5C"])
+    """
+    Hosted-checkout brand color for this merchant's links (`#RRGGBB`); null = your account's.
+    """
+    walletUserId: Optional[str] = None
+    """
+    VEX Wallet user id (`ownerType = "wallet"`).
+    """
+    rifNumber: Optional[str] = None
+    accountStatus: Optional[Literal["active", "pending", "restricted", "rejected"]] = (
+        None
+    )
+    """
+    VEX Pay-owned compliance lifecycle, independent of payout `status`.
+    """
+    kybStatus: Optional[
+        Literal["not_required", "required", "pending", "verified", "rejected"]
+    ] = None
+    restrictionReason: Optional[str] = None
+    activatedAt: Optional[AwareDatetime] = None
+    capabilities: Optional[dict[str, Any]] = None
+    """
+    Effective payment capabilities (stored grant AND accountStatus = active). Null for merchants with no capabilities row.
+    """
+
+
+class MerchantListResponseDto(BaseModel):
+    items: list[MerchantResponseDto]
+    nextCursor: Optional[str] = None
+    """
+    Pass as cursor on the next request when more pages exist
+    """
+
+
+class MerchantAuditEventDto(BaseModel):
+    id: str
+    event: str = Field(..., examples=["MERCHANT_UPDATED"])
+    """
+    SCREAMING_SNAKE lifecycle event, e.g. MERCHANT_CREATED | MERCHANT_ACTIVATED | RIF_SUBMITTED | CAPABILITY_ENABLED | MERCHANT_UPDATED | MERCHANT_RESTRICTED.
+    """
+    actor: str = Field(..., examples=["wallet:usr_123"])
+    """
+    "wallet:<sub>" | "system" | "platform:<sub>".
+    """
+    data: Optional[dict[str, Any]] = None
+    """
+    Event-specific detail, e.g. { fields: ["instagram"] }.
+    """
+    createdAt: AwareDatetime
+
+
+class MerchantAuditEventListDto(BaseModel):
+    items: list[MerchantAuditEventDto]
+
+
+class DeleteMerchantResponseDto(BaseModel):
+    deleted: bool = Field(..., examples=[True])
+    merchantId: str
+    externalRef: str = Field(..., examples=["usr_7f3a"])
+
+
+class PayoutMethodListResponseDto(BaseModel):
+    items: list[PayoutMethodResponseDto]
+
+
+class VerifyStartResponseDto(BaseModel):
+    status: str = Field(..., examples=["verifying"])
+    expiresAt: str = Field(..., examples=["2026-07-22T02:30:00Z"])
+    payoutMethodId: Optional[str] = None
+    testAmounts: Optional[list[str]] = Field(None, examples=[["0.13", "0.27"]])
+    """
+    Test mode only: the two sandbox micro-deposit amounts to confirm (no money is sent in Test). Never present in live mode.
+    """
+
+
+class VerifyConfirmResponseDto(BaseModel):
+    status: str = Field(..., examples=["verified"])
+    payoutMethodId: str
+
+
+class MerchantCopBalanceDto(BaseModel):
+    pendingCop: str = Field(..., examples=["16002"])
+    """
+    COP sales still in the seller hold.
+    """
+    availableCop: str = Field(..., examples=["30000"])
+    """
+    COP the seller can pay out.
+    """
+    payoutPendingCop: str = Field(..., examples=["0"])
+    """
+    COP payouts requested and not yet paid.
+    """
+    paidOutCop: str = Field(..., examples=["0"])
+    """
+    COP paid out to the seller so far.
+    """
+    sweepRate: Optional[str] = Field(None, examples=["3939.0000"])
+    """
+    VEX Wallet sellers: COP per US$1 a wallet sweep would use now (display only). Omitted when no fresh rate.
+    """
+
+
+class MerchantBalanceDto(BaseModel):
+    merchantId: str
+    accountId: str = Field(..., examples=["acct_3fd84b2d9ad14f74a2d90f2f56984db5"])
+    tenantId: str
+    pendingVes: str = Field(..., examples=["100.00"])
+    availableVes: str = Field(..., examples=["250.00"])
+    paidOutVes: str = Field(..., examples=["50.00"])
+    ledgerNetVes: str = Field(..., examples=["350.00"])
+    cop: Optional[MerchantCopBalanceDto] = None
+    """
+    COP balances from COP sales on seller links. Present only once the seller has COP activity.
+    """
+
+
+class CreateMerchantDto(BaseModel):
+    externalRef: str = Field(..., examples=["usr_7f3a…"], max_length=64)
+    name: str = Field(..., examples=["Maria Perez"], max_length=20)
+    identification: str = Field(..., examples=["V12345678"])
+    """
+    V/E+8 or J/G+9
+    """
+    contactEmail: str = Field(..., examples=["maria@mail.com"])
+    contactPhone: str = Field(..., examples=["04141873562"])
+    bankCode: Optional[str] = Field(None, examples=["0134"])
+    """
+    Optional 4-digit SIMF bank code for the first Pago Móvil payout method. Provide together with phone, or omit both to create a merchant shell with no payout method.
+    """
+    phone: Optional[str] = Field(None, examples=["04145550193"])
+    """
+    Optional 11-digit local Pago Móvil phone for the first payout method. Provide together with bankCode, or omit both.
+    """
+    autoPayoutEnabled: Optional[bool] = None
+    """
+    Pay this merchant's available balance automatically every 15 minutes. Omit it to use your account's `merchantAutoPayoutDefault` (GET /v1/marketplace/settings). Used only when the merchant is created; change it later with PATCH /v1/merchants/{id}.
+    """
+    applicationFeePercent: Optional[float] = Field(
+        None, examples=[12.5], ge=0.0, le=100.0
+    )
+    """
+    Negotiated marketplace commission (percent of vesAmount) retained from payments tagged with this merchant when the request sends no applicationFeeVes / applicationFeePercent. Omit it (or send null) to use the tenant's default commission. Used only when the merchant is created; change it later with PATCH /v1/merchants/{id}.
+    """
+    brandColor: Optional[str] = Field(
+        None, examples=["#0A7A5C"], pattern="^#[0-9A-Fa-f]{6}$"
+    )
+    """
+    Hosted-checkout brand color for this merchant's links, as `#RRGGBB` (stored uppercase). The checkout derives an accessible palette from it for light and dark mode. Omit or send null to use your account's brand color.
+    """
+    displayName: Optional[str] = Field(
+        None, examples=["Pizzería Don Luis"], max_length=60
+    )
+    """
+    Name buyers see on the hosted checkout for this merchant, 1–60 characters on one line. Omit it (or send null) to show `name`. Change it later with PATCH /v1/merchants/{id}.
+    """
+    logoUrl: Optional[AnyUrl] = Field(
+        None, examples=["https://cdn.example.com/comercios/42.png"]
+    )
+    """
+    Public https URL of the merchant's logo (PNG, JPEG or WebP, up to 2 MB). VEX Pay downloads it once, stores its own square PNG copy and returns that copy's URL as `logoUrl`; the hosted checkout shows it in the seller header. An unreachable URL or a file that is not an image answers 400 and nothing is created.
+    """
+
+
+class CreatePayoutMethodDto(BaseModel):
+    bankCode: str = Field(..., examples=["0134"])
+    """
+    4-digit SIMF bank code
+    """
+    phone: str = Field(..., examples=["04145550193"])
+    """
+    11-digit local Pago Móvil phone
+    """
+
+
+class ConfirmMerchantVerifyDto(BaseModel):
+    amount1: str = Field(..., examples=["0.37"])
+    """
+    Exact two-decimal VES amount
+    """
+    amount2: str = Field(..., examples=["0.82"])
+    """
+    Exact two-decimal VES amount
+    """
+
+
+class CreateMerchantTransferDto(BaseModel):
+    amountVes: Optional[str] = Field(None, examples=["1523.40"])
+    """
+    Exact two-decimal VES amount to move from platform float → seller pending. Send this or `amountUsd`, not both.
+    """
+    amountUsd: Optional[str] = Field(None, examples=["100.00"])
+    """
+    Exact two-decimal USD amount, converted to VES at the official BCV rate at the time of the request (regardless of your account’s Bolívar rate setting). The rate is saved with the transfer and a replay returns it. Send this or `amountVes`, not both.
+    """
+    transferKey: str = Field(..., examples=["xfer_bid_1042"], max_length=64)
+    """
+    Idempotency key for this transfer under the merchant.
+    """
+    paymentId: Optional[str] = None
+    """
+    Optional funding payment correlation (does not enforce remaining-net).
+    """
+
+
+class MerchantTransferSnapshotDto(BaseModel):
+    transferKey: str = Field(..., examples=["q1-nov-2026-u123"])
+    amountVes: str = Field(..., examples=["21540.00"])
+    """
+    VES credited to the merchant.
+    """
+    amountUsd: Optional[str] = Field(None, examples=["100.00"])
+    """
+    USD transfers only: the USD amount requested.
+    """
+    rate: Optional[str] = Field(None, examples=["215.4000"])
+    """
+    USD transfers only: the BCV rate used.
+    """
+    rateSource: Optional[str] = Field(None, examples=["bcv"])
+    """
+    USD transfers only: always `bcv`.
+    """
+    rateAsOf: Optional[AwareDatetime] = None
+    """
+    USD transfers only: when the rate was read.
+    """
+
+
+class MerchantTransferResponseDto(BaseModel):
+    merchantId: str
+    accountId: str = Field(..., examples=["acct_3fd84b2d9ad14f74a2d90f2f56984db5"])
+    tenantId: str
+    pendingVes: str = Field(..., examples=["100.00"])
+    availableVes: str = Field(..., examples=["250.00"])
+    paidOutVes: str = Field(..., examples=["50.00"])
+    ledgerNetVes: str = Field(..., examples=["350.00"])
+    cop: Optional[MerchantCopBalanceDto] = None
+    """
+    COP balances from COP sales on seller links. Present only once the seller has COP activity.
+    """
+    transfer: MerchantTransferSnapshotDto
+    """
+    What this transfer credited (the original values on a replay).
+    """
+
+
+class MerchantMovementDto(BaseModel):
+    id: str
+    type: Literal[
+        "credit",
+        "release",
+        "reversal",
+        "payout",
+        "payout_reversal",
+        "payout_fee",
+        "payout_fee_reversal",
+        "adjustment",
+    ] = Field(..., examples=["credit"])
+    amountVes: str = Field(..., examples=["21540.00"])
+    """
+    Signed change of the total balance (pending + available). A `release` row is 0.00.
+    """
+    releasedVes: Optional[str] = Field(None, examples=["21540.00"])
+    """
+    `release` rows only: VES moved from pending to available (negative = put back on hold).
+    """
+    description: str = Field(..., examples=["Credit"])
+    transferKey: Optional[str] = Field(None, examples=["q1-nov-u1"])
+    """
+    `credit` rows: the transferKey you sent.
+    """
+    paymentId: Optional[str] = None
+    splitReference: Optional[str] = Field(None, examples=["order-1042/provider-a"])
+    """
+    `credit` rows of a multi-merchant split payment: the share `reference` sent with the payment.
+    """
+    payoutId: Optional[str] = None
+    availableAt: Optional[AwareDatetime] = None
+    """
+    `credit` rows: when the credit becomes withdrawable.
+    """
+    amountUsd: Optional[str] = Field(None, examples=["100.00"])
+    """
+    Credits sent with `amountUsd`: the USD amount.
+    """
+    rate: Optional[str] = Field(None, examples=["215.4000"])
+    """
+    Credits sent with `amountUsd`: the rate used.
+    """
+    rateSource: Optional[str] = Field(None, examples=["bcv"])
+    createdAt: AwareDatetime
+
+
+class MerchantMovementListDto(BaseModel):
+    items: list[MerchantMovementDto]
+    nextCursor: Optional[str] = Field(...)
+    """
+    Pass as `cursor` for the next (older) page; null on the last page.
+    """
+
+
+class MerchantStatementDto(BaseModel):
+    merchantId: str
+    month: str = Field(..., examples=["2026-11"])
+    from_: AwareDatetime = Field(
+        ..., alias="from", examples=["2026-11-01T04:00:00.000Z"]
+    )
+    """
+    Month start, America/Caracas.
+    """
+    to: AwareDatetime = Field(..., examples=["2026-12-01T04:00:00.000Z"])
+    """
+    Month end (exclusive), America/Caracas.
+    """
+    openingVes: str = Field(..., examples=["0.00"])
+    closingVes: str = Field(..., examples=["21800.00"])
+    """
+    openingVes + Σ movements[].amountVes.
+    """
+    movements: list[MerchantMovementDto]
+    """
+    Oldest first.
+    """
+
+
+class UpdateMerchantDto(BaseModel):
+    isActive: Optional[bool] = None
+    """
+    Soft off-switch for payouts. false = deactivated (history kept).
+    """
+    autoPayoutEnabled: Optional[bool] = None
+    """
+    When true, a cron job automatically pays available seller balance to the default verified Pago Móvil method.
+    """
+    applicationFeePercent: Optional[float] = Field(
+        None, examples=[12.5], ge=0.0, le=100.0
+    )
+    """
+    Negotiated marketplace commission (percent of vesAmount) retained from payments tagged with this merchant when the request sends no applicationFeeVes / applicationFeePercent. null clears the override so the tenant's default commission applies.
+    """
+    brandColor: Optional[str] = Field(
+        None, examples=["#0A7A5C"], pattern="^#[0-9A-Fa-f]{6}$"
+    )
+    """
+    Hosted-checkout brand color for this merchant's links, as `#RRGGBB` (stored uppercase). The checkout derives an accessible palette from it for light and dark mode. Omit or send null to use your account's brand color. null clears it.
+    """
+    displayName: Optional[str] = Field(
+        None, examples=["Pizzería Don Luis"], max_length=60
+    )
+    """
+    Name buyers see on the hosted checkout, 1–60 characters on one line. null clears it so `name` shows again. `name` itself is the name given at creation and cannot be changed.
+    """
+    logoUrl: Optional[AnyUrl] = Field(
+        None, examples=["https://cdn.example.com/comercios/42.png"]
+    )
+    """
+    Public https URL of the merchant's logo (PNG, JPEG or WebP, up to 2 MB). VEX Pay downloads it once and stores its own square PNG copy (returned as `logoUrl`). null removes the logo. An unreachable URL or a file that is not an image answers 400 and the current logo is kept.
+    """
+
+
+class MarketplaceSettingsDto(BaseModel):
+    merchantAutoPayoutDefault: bool = Field(..., examples=[True])
+    """
+    When true, merchants you create without `autoPayoutEnabled` start with auto-payout on. Existing merchants keep their setting.
+    """
+    merchantAutoPayoutMinUsd: Optional[str] = Field(None, examples=["10.00"])
+    """
+    Smallest available balance, in USD at the BCV rate, that an automatic merchant payout sends. null = no minimum (any balance of Bs 1 or more).
+    """
+
+
+class UpdateMarketplaceSettingsDto(BaseModel):
+    merchantAutoPayoutDefault: Optional[bool] = Field(None, examples=[True])
+    merchantAutoPayoutMinUsd: Optional[str] = Field(None, examples=["10.00"])
+    """
+    USD with at most two decimals (string or number), 0–100000. null or 0 clears the minimum.
+    """
+
+
+class NotificationTestResponseDto(BaseModel):
+    sent: bool = Field(..., examples=[True])
+    event: str = Field(..., examples=["notification.test"])
+    tenantId: str
 
 
 class CurrencyFlagsDto(BaseModel):
@@ -2278,478 +2804,18 @@ class PaymentListDto(BaseModel):
     """
 
 
-class PayoutMethodResponseDto(BaseModel):
-    payoutMethodId: str
-    bankCode: str = Field(..., examples=["0134"])
-    destination: str
-    """
-    Masked phone destination, e.g. …5555
-    """
-    status: Literal["pending_verification", "verifying", "verified", "rejected"]
-    isDefault: bool
-    failureCode: Optional[str] = None
-    lockedUntil: Optional[str] = None
-    verifiedAt: Optional[str] = None
-    createdAt: Optional[str] = None
-
-
-class MerchantResponseDto(BaseModel):
-    merchantId: str
-    accountId: str = Field(..., examples=["acct_3fd84b2d9ad14f74a2d90f2f56984db5"])
-    externalRef: str
-    name: Optional[str] = Field(None, examples=["Maria Perez"], max_length=20)
-    status: Literal["pending_verification", "verifying", "verified", "rejected"]
-    """
-    Mirrored from the default payout method
-    """
-    isActive: bool
-    """
-    When false, merchant cannot receive new payouts
-    """
-    autoPayoutEnabled: Optional[bool] = None
-    """
-    When true, available balance is auto-paid to the default verified method.
-    """
-    applicationFeePercent: Optional[float] = Field(None, examples=[12.5])
-    """
-    Merchant-specific marketplace commission percent. null = the tenant's default commission applies.
-    """
-    bankCode: Optional[str] = None
-    """
-    Default method bank code (compat)
-    """
-    destination: Optional[str] = None
-    """
-    Masked default method phone (compat)
-    """
-    payoutMethods: Optional[list[PayoutMethodResponseDto]] = None
-    message: Optional[str] = Field(
-        None,
-        examples=[
-            "No payout method exists. Add one with POST /v1/merchants/:id/payout-methods before verifying or paying out."
-        ],
-    )
-    """
-    Present when the merchant has no payout methods yet (e.g. created without bankCode/phone)
-    """
-    failureCode: Optional[str] = None
-    lockedUntil: Optional[str] = None
-    """
-    ISO timestamp; when set and in the future, verification is locked
-    """
-    deactivatedAt: Optional[str] = None
-    """
-    ISO timestamp when the merchant was deactivated
-    """
-    createdAt: Optional[str] = None
-    verifiedAt: Optional[str] = None
-    ownerType: Optional[Literal["tenant", "wallet"]] = None
-    """
-    How the merchant was created.
-    """
-    merchantType: Optional[Literal["INDIVIDUAL", "COMPANY"]] = None
-    displayName: Optional[str] = None
-    """
-    Name shown to buyers on the hosted checkout; null = `name`.
-    """
-    logoUrl: Optional[str] = None
-    """
-    URL of VEX Pay's stored copy of the merchant logo (square PNG); null = no logo.
-    """
-    brandColor: Optional[str] = Field(None, examples=["#0A7A5C"])
-    """
-    Hosted-checkout brand color for this merchant's links (`#RRGGBB`); null = your account's.
-    """
-    walletUserId: Optional[str] = None
-    """
-    VEX Wallet user id (`ownerType = "wallet"`).
-    """
-    rifNumber: Optional[str] = None
-    accountStatus: Optional[Literal["active", "pending", "restricted", "rejected"]] = (
-        None
-    )
-    """
-    VEX Pay-owned compliance lifecycle, independent of payout `status`.
-    """
-    kybStatus: Optional[
-        Literal["not_required", "required", "pending", "verified", "rejected"]
-    ] = None
-    restrictionReason: Optional[str] = None
-    activatedAt: Optional[AwareDatetime] = None
-    capabilities: Optional[dict[str, Any]] = None
-    """
-    Effective payment capabilities (stored grant AND accountStatus = active). Null for merchants with no capabilities row.
-    """
-
-
-class MerchantListResponseDto(BaseModel):
-    items: list[MerchantResponseDto]
-    nextCursor: Optional[str] = None
-    """
-    Pass as cursor on the next request when more pages exist
-    """
-
-
-class MerchantAuditEventDto(BaseModel):
-    id: str
-    event: str = Field(..., examples=["MERCHANT_UPDATED"])
-    """
-    SCREAMING_SNAKE lifecycle event, e.g. MERCHANT_CREATED | MERCHANT_ACTIVATED | RIF_SUBMITTED | CAPABILITY_ENABLED | MERCHANT_UPDATED | MERCHANT_RESTRICTED.
-    """
-    actor: str = Field(..., examples=["wallet:usr_123"])
-    """
-    "wallet:<sub>" | "system" | "platform:<sub>".
-    """
-    data: Optional[dict[str, Any]] = None
-    """
-    Event-specific detail, e.g. { fields: ["instagram"] }.
-    """
-    createdAt: AwareDatetime
-
-
-class MerchantAuditEventListDto(BaseModel):
-    items: list[MerchantAuditEventDto]
-
-
-class DeleteMerchantResponseDto(BaseModel):
-    deleted: bool = Field(..., examples=[True])
-    merchantId: str
-    externalRef: str = Field(..., examples=["usr_7f3a"])
-
-
-class PayoutMethodListResponseDto(BaseModel):
-    items: list[PayoutMethodResponseDto]
-
-
-class VerifyStartResponseDto(BaseModel):
-    status: str = Field(..., examples=["verifying"])
-    expiresAt: str = Field(..., examples=["2026-07-22T02:30:00Z"])
-    payoutMethodId: Optional[str] = None
-    testAmounts: Optional[list[str]] = Field(None, examples=[["0.13", "0.27"]])
-    """
-    Test mode only: the two sandbox micro-deposit amounts to confirm (no money is sent in Test). Never present in live mode.
-    """
-
-
-class VerifyConfirmResponseDto(BaseModel):
-    status: str = Field(..., examples=["verified"])
-    payoutMethodId: str
-
-
-class MerchantCopBalanceDto(BaseModel):
-    pendingCop: str = Field(..., examples=["16002"])
-    """
-    COP sales still in the seller hold.
-    """
-    availableCop: str = Field(..., examples=["30000"])
-    """
-    COP the seller can pay out.
-    """
-    payoutPendingCop: str = Field(..., examples=["0"])
-    """
-    COP payouts requested and not yet paid.
-    """
-    paidOutCop: str = Field(..., examples=["0"])
-    """
-    COP paid out to the seller so far.
-    """
-    sweepRate: Optional[str] = Field(None, examples=["3939.0000"])
-    """
-    VEX Wallet sellers: COP per US$1 a wallet sweep would use now (display only). Omitted when no fresh rate.
-    """
-
-
-class MerchantBalanceDto(BaseModel):
-    merchantId: str
-    accountId: str = Field(..., examples=["acct_3fd84b2d9ad14f74a2d90f2f56984db5"])
-    tenantId: str
-    pendingVes: str = Field(..., examples=["100.00"])
-    availableVes: str = Field(..., examples=["250.00"])
-    paidOutVes: str = Field(..., examples=["50.00"])
-    ledgerNetVes: str = Field(..., examples=["350.00"])
-    cop: Optional[MerchantCopBalanceDto] = None
-    """
-    COP balances from COP sales on seller links. Present only once the seller has COP activity.
-    """
-
-
-class CreateMerchantDto(BaseModel):
-    externalRef: str = Field(..., examples=["usr_7f3a…"], max_length=64)
-    name: str = Field(..., examples=["Maria Perez"], max_length=20)
-    identification: str = Field(..., examples=["V12345678"])
-    """
-    V/E+8 or J/G+9
-    """
-    contactEmail: str = Field(..., examples=["maria@mail.com"])
-    contactPhone: str = Field(..., examples=["04141873562"])
-    bankCode: Optional[str] = Field(None, examples=["0134"])
-    """
-    Optional 4-digit SIMF bank code for the first Pago Móvil payout method. Provide together with phone, or omit both to create a merchant shell with no payout method.
-    """
-    phone: Optional[str] = Field(None, examples=["04145550193"])
-    """
-    Optional 11-digit local Pago Móvil phone for the first payout method. Provide together with bankCode, or omit both.
-    """
-    autoPayoutEnabled: Optional[bool] = None
-    """
-    Pay this merchant's available balance automatically every 15 minutes. Omit it to use your account's `merchantAutoPayoutDefault` (GET /v1/marketplace/settings). Used only when the merchant is created; change it later with PATCH /v1/merchants/{id}.
-    """
-    applicationFeePercent: Optional[float] = Field(
-        None, examples=[12.5], ge=0.0, le=100.0
-    )
-    """
-    Negotiated marketplace commission (percent of vesAmount) retained from payments tagged with this merchant when the request sends no applicationFeeVes / applicationFeePercent. Omit it (or send null) to use the tenant's default commission. Used only when the merchant is created; change it later with PATCH /v1/merchants/{id}.
-    """
-    brandColor: Optional[str] = Field(
-        None, examples=["#0A7A5C"], pattern="^#[0-9A-Fa-f]{6}$"
-    )
-    """
-    Hosted-checkout brand color for this merchant's links, as `#RRGGBB` (stored uppercase). The checkout derives an accessible palette from it for light and dark mode. Omit or send null to use your account's brand color.
-    """
-    displayName: Optional[str] = Field(
-        None, examples=["Pizzería Don Luis"], max_length=60
-    )
-    """
-    Name buyers see on the hosted checkout for this merchant, 1–60 characters on one line. Omit it (or send null) to show `name`. Change it later with PATCH /v1/merchants/{id}.
-    """
-    logoUrl: Optional[AnyUrl] = Field(
-        None, examples=["https://cdn.example.com/comercios/42.png"]
-    )
-    """
-    Public https URL of the merchant's logo (PNG, JPEG or WebP, up to 2 MB). VEX Pay downloads it once, stores its own square PNG copy and returns that copy's URL as `logoUrl`; the hosted checkout shows it in the seller header. An unreachable URL or a file that is not an image answers 400 and nothing is created.
-    """
-
-
-class CreatePayoutMethodDto(BaseModel):
-    bankCode: str = Field(..., examples=["0134"])
-    """
-    4-digit SIMF bank code
-    """
-    phone: str = Field(..., examples=["04145550193"])
-    """
-    11-digit local Pago Móvil phone
-    """
-
-
-class ConfirmMerchantVerifyDto(BaseModel):
-    amount1: str = Field(..., examples=["0.37"])
-    """
-    Exact two-decimal VES amount
-    """
-    amount2: str = Field(..., examples=["0.82"])
-    """
-    Exact two-decimal VES amount
-    """
-
-
-class CreateMerchantTransferDto(BaseModel):
-    amountVes: Optional[str] = Field(None, examples=["1523.40"])
-    """
-    Exact two-decimal VES amount to move from platform float → seller pending. Send this or `amountUsd`, not both.
-    """
-    amountUsd: Optional[str] = Field(None, examples=["100.00"])
-    """
-    Exact two-decimal USD amount, converted to VES at the official BCV rate at the time of the request (regardless of your account’s Bolívar rate setting). The rate is saved with the transfer and a replay returns it. Send this or `amountVes`, not both.
-    """
-    transferKey: str = Field(..., examples=["xfer_bid_1042"], max_length=64)
-    """
-    Idempotency key for this transfer under the merchant.
-    """
-    paymentId: Optional[str] = None
-    """
-    Optional funding payment correlation (does not enforce remaining-net).
-    """
-
-
-class MerchantTransferSnapshotDto(BaseModel):
-    transferKey: str = Field(..., examples=["q1-nov-2026-u123"])
-    amountVes: str = Field(..., examples=["21540.00"])
-    """
-    VES credited to the merchant.
-    """
-    amountUsd: Optional[str] = Field(None, examples=["100.00"])
-    """
-    USD transfers only: the USD amount requested.
-    """
-    rate: Optional[str] = Field(None, examples=["215.4000"])
-    """
-    USD transfers only: the BCV rate used.
-    """
-    rateSource: Optional[str] = Field(None, examples=["bcv"])
-    """
-    USD transfers only: always `bcv`.
-    """
-    rateAsOf: Optional[AwareDatetime] = None
-    """
-    USD transfers only: when the rate was read.
-    """
-
-
-class MerchantTransferResponseDto(BaseModel):
-    merchantId: str
-    accountId: str = Field(..., examples=["acct_3fd84b2d9ad14f74a2d90f2f56984db5"])
-    tenantId: str
-    pendingVes: str = Field(..., examples=["100.00"])
-    availableVes: str = Field(..., examples=["250.00"])
-    paidOutVes: str = Field(..., examples=["50.00"])
-    ledgerNetVes: str = Field(..., examples=["350.00"])
-    cop: Optional[MerchantCopBalanceDto] = None
-    """
-    COP balances from COP sales on seller links. Present only once the seller has COP activity.
-    """
-    transfer: MerchantTransferSnapshotDto
-    """
-    What this transfer credited (the original values on a replay).
-    """
-
-
-class MerchantMovementDto(BaseModel):
-    id: str
-    type: Literal[
-        "credit",
-        "release",
-        "reversal",
-        "payout",
-        "payout_reversal",
-        "payout_fee",
-        "payout_fee_reversal",
-        "adjustment",
-    ] = Field(..., examples=["credit"])
-    amountVes: str = Field(..., examples=["21540.00"])
-    """
-    Signed change of the total balance (pending + available). A `release` row is 0.00.
-    """
-    releasedVes: Optional[str] = Field(None, examples=["21540.00"])
-    """
-    `release` rows only: VES moved from pending to available (negative = put back on hold).
-    """
-    description: str = Field(..., examples=["Credit"])
-    transferKey: Optional[str] = Field(None, examples=["q1-nov-u1"])
-    """
-    `credit` rows: the transferKey you sent.
-    """
-    paymentId: Optional[str] = None
-    splitReference: Optional[str] = Field(None, examples=["order-1042/provider-a"])
-    """
-    `credit` rows of a multi-merchant split payment: the share `reference` sent with the payment.
-    """
-    payoutId: Optional[str] = None
-    availableAt: Optional[AwareDatetime] = None
-    """
-    `credit` rows: when the credit becomes withdrawable.
-    """
-    amountUsd: Optional[str] = Field(None, examples=["100.00"])
-    """
-    Credits sent with `amountUsd`: the USD amount.
-    """
-    rate: Optional[str] = Field(None, examples=["215.4000"])
-    """
-    Credits sent with `amountUsd`: the rate used.
-    """
-    rateSource: Optional[str] = Field(None, examples=["bcv"])
-    createdAt: AwareDatetime
-
-
-class MerchantMovementListDto(BaseModel):
-    items: list[MerchantMovementDto]
-    nextCursor: Optional[str] = Field(...)
-    """
-    Pass as `cursor` for the next (older) page; null on the last page.
-    """
-
-
-class MerchantStatementDto(BaseModel):
-    merchantId: str
-    month: str = Field(..., examples=["2026-11"])
-    from_: AwareDatetime = Field(
-        ..., alias="from", examples=["2026-11-01T04:00:00.000Z"]
-    )
-    """
-    Month start, America/Caracas.
-    """
-    to: AwareDatetime = Field(..., examples=["2026-12-01T04:00:00.000Z"])
-    """
-    Month end (exclusive), America/Caracas.
-    """
-    openingVes: str = Field(..., examples=["0.00"])
-    closingVes: str = Field(..., examples=["21800.00"])
-    """
-    openingVes + Σ movements[].amountVes.
-    """
-    movements: list[MerchantMovementDto]
-    """
-    Oldest first.
-    """
-
-
-class UpdateMerchantDto(BaseModel):
-    isActive: Optional[bool] = None
-    """
-    Soft off-switch for payouts. false = deactivated (history kept).
-    """
-    autoPayoutEnabled: Optional[bool] = None
-    """
-    When true, a cron job automatically pays available seller balance to the default verified Pago Móvil method.
-    """
-    applicationFeePercent: Optional[float] = Field(
-        None, examples=[12.5], ge=0.0, le=100.0
-    )
-    """
-    Negotiated marketplace commission (percent of vesAmount) retained from payments tagged with this merchant when the request sends no applicationFeeVes / applicationFeePercent. null clears the override so the tenant's default commission applies.
-    """
-    brandColor: Optional[str] = Field(
-        None, examples=["#0A7A5C"], pattern="^#[0-9A-Fa-f]{6}$"
-    )
-    """
-    Hosted-checkout brand color for this merchant's links, as `#RRGGBB` (stored uppercase). The checkout derives an accessible palette from it for light and dark mode. Omit or send null to use your account's brand color. null clears it.
-    """
-    displayName: Optional[str] = Field(
-        None, examples=["Pizzería Don Luis"], max_length=60
-    )
-    """
-    Name buyers see on the hosted checkout, 1–60 characters on one line. null clears it so `name` shows again. `name` itself is the name given at creation and cannot be changed.
-    """
-    logoUrl: Optional[AnyUrl] = Field(
-        None, examples=["https://cdn.example.com/comercios/42.png"]
-    )
-    """
-    Public https URL of the merchant's logo (PNG, JPEG or WebP, up to 2 MB). VEX Pay downloads it once and stores its own square PNG copy (returned as `logoUrl`). null removes the logo. An unreachable URL or a file that is not an image answers 400 and the current logo is kept.
-    """
-
-
-class MarketplaceSettingsDto(BaseModel):
-    merchantAutoPayoutDefault: bool = Field(..., examples=[True])
-    """
-    When true, merchants you create without `autoPayoutEnabled` start with auto-payout on. Existing merchants keep their setting.
-    """
-    merchantAutoPayoutMinUsd: Optional[str] = Field(None, examples=["10.00"])
-    """
-    Smallest available balance, in USD at the BCV rate, that an automatic merchant payout sends. null = no minimum (any balance of Bs 1 or more).
-    """
-
-
-class UpdateMarketplaceSettingsDto(BaseModel):
-    merchantAutoPayoutDefault: Optional[bool] = Field(None, examples=[True])
-    merchantAutoPayoutMinUsd: Optional[str] = Field(None, examples=["10.00"])
-    """
-    USD with at most two decimals (string or number), 0–100000. null or 0 clears the minimum.
-    """
-
-
-class NotificationTestResponseDto(BaseModel):
-    sent: bool = Field(..., examples=[True])
-    event: str = Field(..., examples=["notification.test"])
-    tenantId: str
-
-
 class CreateCheckoutSessionDto(BaseModel):
     amountUsd: Optional[float] = Field(None, examples=[25], ge=0.01, le=100000.0)
     """
-    USD amount, up to 2 decimals. Send exactly one of `amountUsd` or `amountVes`.
+    USD amount, up to 2 decimals. Send exactly one of `amountUsd`, `amountVes` or `amountCop`.
     """
     amountVes: Optional[float] = Field(None, examples=[2000], ge=0.01, le=100000000.0)
     """
-    Exact bolívar amount, up to 2 decimals: Pago Móvil, Débito Inmediato and card charge exactly this, whatever the rate. `amountUsd` is then derived at your Bolívar rate. Send exactly one of `amountUsd` or `amountVes`; `cop` is not offered.
+    Exact bolívar amount, up to 2 decimals: Pago Móvil, Débito Inmediato and card charge exactly this, whatever the rate. `amountUsd` is then derived at your Bolívar rate. Send exactly one of `amountUsd`, `amountVes` or `amountCop`; `cop` is not offered.
+    """
+    amountCop: Optional[float] = Field(None, examples=[100000], ge=1.0, le=1000000000.0)
+    """
+    Exact Colombian peso amount, whole pesos: Bre-B, Nequi and Daviplata charge exactly this, whatever the rate. Only `cop` is offered (it needs the COP method on your account), and `merchantId` is not accepted. `amountUsd` is then derived at your COP rate. Send exactly one of `amountUsd`, `amountVes` or `amountCop`.
     """
     description: Optional[str] = Field(None, examples=["Pedido #1042"], max_length=200)
     """
@@ -2836,6 +2902,10 @@ class CheckoutSessionResponseDto(BaseModel):
     amountVes: Optional[str] = Field(None, examples=["2000.00"])
     """
     Exact bolívar amount charged, for a session created with `amountVes`; null otherwise.
+    """
+    amountCop: Optional[str] = Field(..., examples=["100000"])
+    """
+    Exact peso amount charged, for a session created with `amountCop`; null otherwise.
     """
     description: Optional[str] = None
     reference: Optional[str] = None
@@ -3016,93 +3086,6 @@ class UpdatePaymentLinkDto(BaseModel):
     redirectUrl: Optional[str] = None
 
 
-class CreateTopupDto(BaseModel):
-    amountVes: str = Field(..., examples=["100000.00"])
-    """
-    Bs to load, two decimals, above 0.
-    """
-    payerPhone: str = Field(..., examples=["04121873562"])
-    """
-    Phone the Pago Móvil is sent from (Venezuelan mobile, 04XXXXXXXXX).
-    """
-    payerCedula: str = Field(..., examples=["V12345678"])
-    """
-    Cédula or RIF of the payer.
-    """
-    sourceNote: str = Field(..., examples=["Ingresos de publicidad, quincena 2"])
-    """
-    Where the money comes from (10–500 characters). Visible to VEX Pay ops.
-    """
-
-
-class TopupReceiverDto(BaseModel):
-    bankCode: str = Field(..., examples=["0169"])
-    """
-    Bank code to pick in your bank app. The bank name is not shown.
-    """
-    phone: str = Field(..., examples=["04142093715"])
-    identification: str = Field(..., examples=["J-000000000"])
-
-
-class TopupDto(BaseModel):
-    id: str
-    status: Literal["pending", "completed", "expired", "failed", "reversed"]
-    amountVes: str = Field(..., examples=["100000.00"])
-    amountUsd: str = Field(..., examples=["500.00"])
-    """
-    USD at the BCV rate snapshotted at creation.
-    """
-    bcvRate: str = Field(..., examples=["200.0000"])
-    feePercent: str = Field(..., examples=["3.5000"])
-    feeFixedUsd: str = Field(..., examples=["0.25"])
-    feeVes: Optional[str] = Field(None, examples=["3550.00"])
-    """
-    Charged when the top-up completes.
-    """
-    creditedVes: Optional[str] = Field(None, examples=["96450.00"])
-    """
-    Credited to your balance (amount − fee).
-    """
-    sourceNote: str
-    payerPhone: str
-    bankReference: Optional[str] = None
-    expiresAt: str
-    completedAt: Optional[str] = None
-    availableAt: Optional[str] = None
-    """
-    When the credit becomes available on its own (null = available).
-    """
-    heldVes: str = Field(..., examples=["96450.00"])
-    """
-    Part of this top-up still held.
-    """
-    instantFeePercent: str = Field(..., examples=["1.5000"])
-    """
-    Instant availability fee percent.
-    """
-    instantFeeVes: str = Field(..., examples=["1446.75"])
-    """
-    Fee to release heldVes now.
-    """
-    instantReleasedAt: Optional[str] = None
-    """
-    When the held part was released early with the instant fee.
-    """
-    receiver: Optional[TopupReceiverDto] = None
-    """
-    Where to send the Pago Móvil (pending only).
-    """
-    test: bool
-    createdAt: str
-
-
-class TopupListDto(BaseModel):
-    data: list[TopupDto]
-    monthlyCapUsd: Optional[str] = Field(..., examples=["3000.00"])
-    monthUsedUsd: str = Field(..., examples=["500.00"])
-    monthRemainingUsd: str = Field(..., examples=["2500.00"])
-
-
 class CreateCustomerDto(BaseModel):
     name: Optional[str] = Field(None, examples=["Ana Pérez"], max_length=120)
     email: Optional[str] = Field(None, examples=["ana@example.com"], max_length=254)
@@ -3117,6 +3100,10 @@ class CreateCustomerDto(BaseModel):
     bankCode: Optional[str] = Field(None, examples=["0102"])
     """
     4-digit bank code from GET /v1/banks.
+    """
+    reference: Optional[str] = Field(None, examples=["Apto 4-B"], max_length=60)
+    """
+    Your own label for the customer (an apartment, a student, a contract). Unique among your customers, ignoring case and surrounding spaces.
     """
     metadata: Optional[dict[str, str]] = None
     """
@@ -3139,6 +3126,10 @@ class CustomerResponseDto(BaseModel):
     phone: Optional[str] = Field(...)
     idNumber: Optional[str] = Field(...)
     bankCode: Optional[str] = Field(...)
+    reference: Optional[str] = Field(...)
+    """
+    Your own label for the customer, e.g. an apartment.
+    """
     metadata: dict[str, str]
     testClock: Optional[str] = Field(...)
     """
@@ -3167,6 +3158,10 @@ class UpdateCustomerDto(BaseModel):
     bankCode: Optional[str] = Field(None, examples=["0102"])
     """
     4-digit bank code from GET /v1/banks.
+    """
+    reference: Optional[str] = Field(None, examples=["Apto 4-B"], max_length=60)
+    """
+    Your own label for the customer (an apartment, a student, a contract). Unique among your customers, ignoring case and surrounding spaces.
     """
     metadata: Optional[dict[str, str]] = None
     """
@@ -3330,20 +3325,37 @@ class InvoiceResponseDto(BaseModel):
     number: str = Field(..., examples=["K7Q2M9XA-0001"])
     status: Literal["open", "paid", "void", "uncollectible"]
     customer: str
-    subscription: str
+    subscription: Optional[str] = Field(...)
+    """
+    Null for a collection invoice.
+    """
+    collection: Optional[str] = Field(...)
+    """
+    Cobros collection (col_…); null for a subscription invoice.
+    """
+    description: Optional[str] = Field(...)
+    """
+    Collection invoices: the collection title.
+    """
     collectionMethod: Literal["send_invoice", "charge_automatically"]
     amountDueUsd: str = Field(..., examples=["10.00"])
     amountPaidUsd: str = Field(..., examples=["0.00"])
     currency: str = Field(..., examples=["USD"])
-    periodStart: str
-    periodEnd: str
+    periodStart: Optional[str] = Field(...)
+    """
+    Null for a collection invoice.
+    """
+    periodEnd: Optional[str] = Field(...)
+    """
+    Null for a collection invoice.
+    """
     dueDate: str
     """
-    Invoices are due when issued.
+    Subscription invoices are due when issued; collection invoices at 23:59 Caracas time on the due date.
     """
-    attemptsTotal: float
+    attemptsTotal: Optional[float] = Field(...)
     """
-    Daily collection attempts for this invoice.
+    Daily collection attempts; null for a collection invoice.
     """
     attemptCount: float
     nextPaymentAttempt: Optional[str] = Field(...)
@@ -3459,3 +3471,90 @@ class AdvanceTestClockDto(BaseModel):
     """
     ISO 8601 time to move to: later than the current one, and at most two intervals of the shortest subscription on the clock ahead.
     """
+
+
+class CreateTopupDto(BaseModel):
+    amountVes: str = Field(..., examples=["100000.00"])
+    """
+    Bs to load, two decimals, above 0.
+    """
+    payerPhone: str = Field(..., examples=["04121873562"])
+    """
+    Phone the Pago Móvil is sent from (Venezuelan mobile, 04XXXXXXXXX).
+    """
+    payerCedula: str = Field(..., examples=["V12345678"])
+    """
+    Cédula or RIF of the payer.
+    """
+    sourceNote: str = Field(..., examples=["Ingresos de publicidad, quincena 2"])
+    """
+    Where the money comes from (10–500 characters). Visible to VEX Pay ops.
+    """
+
+
+class TopupReceiverDto(BaseModel):
+    bankCode: str = Field(..., examples=["0169"])
+    """
+    Bank code to pick in your bank app. The bank name is not shown.
+    """
+    phone: str = Field(..., examples=["04142093715"])
+    identification: str = Field(..., examples=["J-000000000"])
+
+
+class TopupDto(BaseModel):
+    id: str
+    status: Literal["pending", "completed", "expired", "failed", "reversed"]
+    amountVes: str = Field(..., examples=["100000.00"])
+    amountUsd: str = Field(..., examples=["500.00"])
+    """
+    USD at the BCV rate snapshotted at creation.
+    """
+    bcvRate: str = Field(..., examples=["200.0000"])
+    feePercent: str = Field(..., examples=["3.5000"])
+    feeFixedUsd: str = Field(..., examples=["0.25"])
+    feeVes: Optional[str] = Field(None, examples=["3550.00"])
+    """
+    Charged when the top-up completes.
+    """
+    creditedVes: Optional[str] = Field(None, examples=["96450.00"])
+    """
+    Credited to your balance (amount − fee).
+    """
+    sourceNote: str
+    payerPhone: str
+    bankReference: Optional[str] = None
+    expiresAt: str
+    completedAt: Optional[str] = None
+    availableAt: Optional[str] = None
+    """
+    When the credit becomes available on its own (null = available).
+    """
+    heldVes: str = Field(..., examples=["96450.00"])
+    """
+    Part of this top-up still held.
+    """
+    instantFeePercent: str = Field(..., examples=["1.5000"])
+    """
+    Instant availability fee percent.
+    """
+    instantFeeVes: str = Field(..., examples=["1446.75"])
+    """
+    Fee to release heldVes now.
+    """
+    instantReleasedAt: Optional[str] = None
+    """
+    When the held part was released early with the instant fee.
+    """
+    receiver: Optional[TopupReceiverDto] = None
+    """
+    Where to send the Pago Móvil (pending only).
+    """
+    test: bool
+    createdAt: str
+
+
+class TopupListDto(BaseModel):
+    data: list[TopupDto]
+    monthlyCapUsd: Optional[str] = Field(..., examples=["3000.00"])
+    monthUsedUsd: str = Field(..., examples=["500.00"])
+    monthRemainingUsd: str = Field(..., examples=["2500.00"])
